@@ -70,6 +70,12 @@ public actor LedgerSync {
     try await store.save(ledger)
   }
 
+  /// "Use the other version" on a conflicted action: keeps the server's copy and drops mine.
+  public func useServer(_ actionId: UUID) async throws {
+    ledger.useServer(actionId)
+    try await store.save(ledger)
+  }
+
   /// "Use theirs" on a conflicted action: drops it and waits for the next pull to bring the server row back.
   public func discard(_ actionId: UUID) async throws {
     ledger.discard(actionId)
@@ -97,7 +103,9 @@ public actor LedgerSync {
         case .applied, .duplicate:
           ledger.markApplied(action.id)
         case .conflict(let ids):
-          ledger.markConflict(action.id, ids: ids)
+          // Download the server's copies so the user can compare the two versions.
+          let server = (try? await remote.pullLedger())?.transactions ?? []
+          ledger.markConflict(action.id, ids: ids, serverRows: server.filter { ids.contains($0.id) })
           try await store.save(ledger)
           return .needsAttention(conflicts: ledger.conflictCount)
         }
