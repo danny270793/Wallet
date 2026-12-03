@@ -10,6 +10,9 @@ public struct LocalLedger: Codable, Sendable, Equatable {
   public private(set) var lastPulledAt: Date?
   public private(set) var transactions: [String: Transaction] = [:]
   public private(set) var credits: [String: WalletCredit] = [:]
+  /// The server's copy of each row whose change was refused, so the user can compare.
+  /// Optional so files saved before this field still load.
+  public private(set) var serverCopies: [String: Transaction]?
   /// Actions waiting for the server, oldest first.
   public private(set) var outbox: [LedgerAction] = []
 
@@ -71,10 +74,32 @@ public struct LocalLedger: Codable, Sendable, Equatable {
   }
 
   /// The server refused the action because these rows changed there. Nothing was written.
-  public mutating func markConflict(_ actionId: UUID, ids: [String]) {
+  /// [serverRows] are the server's current copies of those rows (a row missing from it was deleted there).
+  public mutating func markConflict(_ actionId: UUID, ids: [String], serverRows: [Transaction] = []) {
     guard let i = outbox.firstIndex(where: { $0.id == actionId }) else { return }
     outbox[i].status = .conflict
     outbox[i].conflictIds = ids
+    var copies = serverCopies ?? [:]
+    for id in ids { copies[id] = serverRows.first { $0.id == id } }
+    serverCopies = copies
+  }
+
+  /// The server's copy of [id] when it is a conflict, nil when the server no longer has the row.
+  public func serverCopy(_ id: String) -> Transaction? { serverCopies?[id] }
+
+  /// "Use the other version": show and keep the server's copy, and drop this change.
+  public mutating func useServer(_ actionId: UUID) {
+    guard let action = outbox.first(where: { $0.id == actionId }) else { return }
+    for item in action.items where item.entity == .transaction {
+      if let copy = serverCopies?[item.id] {
+        transactions[item.id] = copy
+      } else {
+        transactions[item.id] = nil
+      }
+      deleted.remove(item.id)
+      serverCopies?[item.id] = nil
+    }
+    outbox.removeAll { $0.id == actionId }
   }
 
   /// "Keep mine": send the action again without the base, so it overwrites the server.

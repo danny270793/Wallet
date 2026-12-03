@@ -27,10 +27,8 @@ final class AppModel {
   /// Changes the server refused because the same record changed elsewhere; the user decides.
   private(set) var ledgerConflicts: [LedgerAction] = []
   private(set) var isOnline = true
-  private var ledgerSync: LedgerSync?
-  /// True once the device copy stands in front of the repository. That waits for the first
-  /// download: before it the copy is empty, so the lists keep reading the server.
-  private var ledgerAttached = false
+  /// The device copy for the signed-in user (nil without a session or without a server config).
+  private var deviceLedger: DeviceLedger?
   private var networkTask: Task<Void, Never>?
 
   /// Changes that would be lost if the user signed out now.
@@ -55,17 +53,15 @@ final class AppModel {
     if isSignedIn { attachLedger() }
   }
 
-  /// Puts the device ledger in front of the repository for the signed-in user: writes are
-  /// saved on the device first and sent by `LedgerSync`, and every list reads the device copy,
-  /// so the app works the same online and offline. Sends again whenever the network returns.
+  /// Opens the device copy for the signed-in user and keeps it in step with the network.
   func attachLedger() {
-    guard let repo = liveRepo, let uid = repo.userId, ledgerSync == nil else { return }
+    guard let repo = liveRepo, repo.userId != nil, deviceLedger == nil else { return }
+    let device = DeviceLedger(repo: repo)
+    deviceLedger = device
     Task {
-      let sync = LedgerSync(userId: uid, store: .shared, remote: repo)
-      await sync.open()
-      ledgerSync = sync
+      await device.syncNow()
       await refreshLedgerStatus()
-      await syncNow()
+      dataVersion += 1
     }
     networkTask?.cancel()
     networkTask = Task {
@@ -78,42 +74,36 @@ final class AppModel {
 
   /// Sends what is waiting and brings the server's changes in.
   func syncNow() async {
-    guard let sync = ledgerSync else { return }
-    _ = await sync.sync()
-    // Put the device copy in front of the screens only after a download has filled it.
-    if !ledgerAttached, await sync.current.lastPulledAt != nil, let repo = liveRepo {
-      await repo.ledgerQueue.attach(sync)
-      ledgerAttached = true
-    }
+    await deviceLedger?.syncNow()
     await refreshLedgerStatus()
     dataVersion += 1
   }
 
-  /// Counts what is pending and what needs a decision, from the device ledger.
+  /// Counts what is pending and what needs a decision, from the device copy.
   func refreshLedgerStatus() async {
-    guard let sync = ledgerSync else {
+    guard let ledger = await deviceLedger?.snapshot() else {
       ledgerPending = 0
       ledgerConflicts = []
       return
     }
-    let ledger = await sync.current
     ledgerPending = ledger.pendingCount
     ledgerConflicts = ledger.outbox.filter { $0.status == .conflict }
   }
 
-  /// The device ledger, for the sync screen.
-  func currentLedger() async -> LocalLedger? { await ledgerSync?.current }
+  /// The device copy, for the sync screen.
+  func currentLedger() async -> LocalLedger? { await deviceLedger?.snapshot() }
 
   /// "Keep mine": send the conflicted change again so it replaces the other version.
   func keepMine(_ id: UUID) async {
-    try? await ledgerSync?.keepMine(id)
+    await deviceLedger?.keepMine(id)
     await syncNow()
   }
 
-  /// "Use the other version": drop my change and show what the server has.
+  /// "Use the other version": keep the server's copy and drop my change.
   func useServer(_ id: UUID) async {
-    try? await ledgerSync?.discard(id)
-    await syncNow()
+    await deviceLedger?.useServer(id)
+    await refreshLedgerStatus()
+    dataVersion += 1
   }
 
   private func observeAuth(_ repo: WalletRepository) async {
@@ -155,14 +145,10 @@ final class AppModel {
     // sign-out screen warns about them first (`unsentCount`).
     networkTask?.cancel()
     networkTask = nil
-    ledgerSync = nil
-    ledgerAttached = false
+    await deviceLedger?.stop()
+    deviceLedger = nil
     ledgerPending = 0
     ledgerConflicts = []
-    if let liveRepo {
-      await liveRepo.ledgerQueue.attach(nil)
-      if let uid = liveRepo.userId { try? await LedgerStore.shared.erase(userId: uid) }
-    }
     try? await repo?.signOut()
     isSignedIn = false
   }

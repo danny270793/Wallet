@@ -56,5 +56,8 @@
   "ledgerSyncTitle": {"en": "Sync", "es": "Sincronización"},
   "ledgerUnsentOnSignOut": {"en": "%1$@ changes have not been sent and will be lost.", "es": "%1$@ cambios no se han enviado y se perderán."},
   "ledgerUseServer": {"en": "Use the other version", "es": "Usar la otra versión"},
-  "ledgerWaitingSection": {"en": "Waiting to send", "es": "Por enviar"}
+  "ledgerWaitingSection": {"en": "Waiting to send", "es": "Por enviar"},
+  "ledgerMineLabel": {"en": "Mine", "es": "Mía"},
+  "ledgerServerLabel": {"en": "On the server", "es": "En el servidor"},
+  "ledgerServerGone": {"en": "No longer on the server", "es": "Ya no está en el servidor"}
 }

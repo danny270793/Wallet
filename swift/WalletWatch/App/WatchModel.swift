@@ -9,6 +9,8 @@ import WalletData
 final class WatchModel {
   let repo: WalletRepository?
   private(set) var isSignedIn = false
+  /// The device copy of the ledger, kept on the watch like on the iPhone.
+  private var deviceLedger: DeviceLedger?
   var month = WalletCalendar.startOfMonth(.now)
 
   private(set) var transactions: [Transaction] = []
@@ -41,6 +43,8 @@ final class WatchModel {
     guard let tokens else {
       if isSignedIn { try? await repo.signOut() }
       isSignedIn = false
+      await deviceLedger?.stop()
+      deviceLedger = nil
       return
     }
     do {
@@ -79,6 +83,10 @@ final class WatchModel {
     guard let repo, isSignedIn else { return }
     loading = true
     defer { loading = false }
+    // Send what is waiting and bring the server in before reading, so the watch shows the same
+    // rows the iPhone does. The device copy is used once it has been downloaded.
+    if deviceLedger == nil { deviceLedger = DeviceLedger(repo: repo) }
+    await deviceLedger?.syncNow()
     let m = month
     do {
       let served = try await repo.transactions(month: m)

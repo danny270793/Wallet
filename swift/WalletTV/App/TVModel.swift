@@ -9,6 +9,8 @@ import WalletData
 final class TVModel {
   let repo: WalletRepository?
   private(set) var isSignedIn = false
+  /// The device copy of the ledger, kept on the TV like on the iPhone.
+  private var deviceLedger: DeviceLedger?
   var month = WalletCalendar.startOfMonth(.now)
 
   private(set) var transactions: [Transaction] = []
@@ -38,6 +40,8 @@ final class TVModel {
   }
 
   func signOut() async {
+    await deviceLedger?.stop()
+    deviceLedger = nil
     try? await repo?.signOut()
     isSignedIn = false
   }
@@ -53,6 +57,8 @@ final class TVModel {
     guard let repo, isSignedIn else { return }
     loading = true
     defer { loading = false }
+    if deviceLedger == nil { deviceLedger = DeviceLedger(repo: repo) }
+    await deviceLedger?.syncNow()
     let m = month
     do {
       let served = try await repo.transactions(month: m)

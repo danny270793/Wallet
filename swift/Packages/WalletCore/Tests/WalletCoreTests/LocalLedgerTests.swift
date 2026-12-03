@@ -146,3 +146,38 @@ private func delete(_ id: String) -> LedgerItem {
     #expect(back == ledger)
   }
 }
+
+@Suite struct LocalLedgerConflictCopyTests {
+  @Test func useServerReplacesMyRowWithTheServersCopy() {
+    var ledger = LocalLedger(userId: "u")
+    let mine = tx("x", 5)
+    let action = LedgerAction(label: "edit", items: [upsert(mine, base: when)])
+    ledger.enqueue(action, transactions: [mine])
+    ledger.markConflict(action.id, ids: ["x"], serverRows: [tx("x", -7)])
+    #expect(ledger.serverCopy("x")?.value == -7)
+
+    ledger.useServer(action.id)
+    #expect(ledger.transactions["x"]?.value == -7)
+    #expect(ledger.outbox.isEmpty)
+    #expect(ledger.serverCopy("x") == nil)
+  }
+
+  @Test func aRowDeletedOnTheServerHasNoCopyAndDisappears() {
+    var ledger = LocalLedger(userId: "u")
+    let mine = tx("x", 5)
+    let action = LedgerAction(label: "edit", items: [upsert(mine, base: when)])
+    ledger.enqueue(action, transactions: [mine])
+    ledger.markConflict(action.id, ids: ["x"], serverRows: [])
+    #expect(ledger.serverCopy("x") == nil)
+
+    ledger.useServer(action.id)
+    #expect(ledger.transactions["x"] == nil)
+  }
+
+  @Test func aFileSavedBeforeServerCopiesExistedStillLoads() throws {
+    let old = #"{"userId":"u","transactions":{},"credits":{},"outbox":[],"deleted":[]}"#
+    let ledger = try JSONDecoder().decode(LocalLedger.self, from: Data(old.utf8))
+    #expect(ledger.serverCopy("anything") == nil)
+  }
+}
+

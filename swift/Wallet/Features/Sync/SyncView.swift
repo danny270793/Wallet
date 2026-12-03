@@ -55,7 +55,13 @@ struct SyncView: View {
   @ViewBuilder
   private func conflictRow(_ action: LedgerAction) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      if let ledger { actionLines(action, ledger: ledger) }
+      if let ledger {
+        HStack(alignment: .top, spacing: 16) {
+          version(title: L("ledgerMineLabel"), action: action, ledger: ledger, server: false)
+          Divider()
+          version(title: L("ledgerServerLabel"), action: action, ledger: ledger, server: true)
+        }
+      }
       HStack {
         Button(L("ledgerKeepMine")) { Task { await model.keepMine(action.id) } }
           .buttonStyle(.borderedProminent)
@@ -64,6 +70,33 @@ struct SyncView: View {
       }
     }
     .padding(.vertical, 4)
+  }
+
+  /// One side of a conflict: my rows, or the rows as the server has them now.
+  @ViewBuilder
+  private func version(title: String, action: LedgerAction, ledger: LocalLedger, server: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(title).font(.caption).foregroundStyle(.secondary)
+      ForEach(Array(action.items.enumerated()), id: \.offset) { _, item in
+        if server {
+          if let copy = ledger.serverCopy(item.id) {
+            Text(copy.description ?? copy.categoryName ?? action.label).font(.subheadline)
+            Text(Money.text(copy.value)).font(.subheadline.monospacedDigit())
+          } else if item.op == .upsert {
+            Text(L("ledgerServerGone")).font(.subheadline).foregroundStyle(.secondary)
+          }
+        } else {
+          let row = ledger.transactions[item.id]
+          if item.op == .delete {
+            Text(L("ledgerDeleteLine", row?.description ?? action.label)).font(.subheadline)
+          } else if let row {
+            Text(row.description ?? row.categoryName ?? action.label).font(.subheadline)
+            Text(Money.text(row.value)).font(.subheadline.monospacedDigit())
+          }
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   /// One line per row the action touches: what it says now, or that it deletes it.
