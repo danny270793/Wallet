@@ -63,14 +63,25 @@ public struct LocalLedger: Codable, Sendable, Equatable {
 
   // MARK: What the server answered
 
-  /// The server wrote the action. Rows deleted by it can go.
-  public mutating func markApplied(_ actionId: UUID) {
+  /// The server wrote the action. Rows deleted by it can go. [stamps] are the updatedAt the
+  /// server gave each written row: the device adopts them as the row's version, and any change
+  /// still waiting on that row is re-based on them, so it is not refused as "changed elsewhere".
+  public mutating func markApplied(_ actionId: UUID, stamps: [String: Date] = [:]) {
     guard let action = outbox.first(where: { $0.id == actionId }) else { return }
     for item in action.items where item.op == .delete && item.entity == .transaction {
       transactions[item.id] = nil
       deleted.remove(item.id)
     }
     outbox.removeAll { $0.id == actionId }
+    for (id, stamp) in stamps {
+      if var row = transactions[id] { row.updatedAt = stamp; transactions[id] = row }
+      if var credit = credits[id] { credit.updatedAt = stamp; credits[id] = credit }
+      for i in outbox.indices {
+        for j in outbox[i].items.indices where outbox[i].items[j].id == id && outbox[i].items[j].base != nil {
+          outbox[i].items[j].base = stamp
+        }
+      }
+    }
   }
 
   /// The server refused the action because these rows changed there. Nothing was written.
