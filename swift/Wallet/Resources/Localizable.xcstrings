@@ -2191,13 +2191,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This changed somewhere else after you edited it. Choose which version to keep."
+            "value" : "This row was deleted on another device. Keep mine brings it back; Use the other version keeps it deleted."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto cambió en otro lugar después de que lo editaste. Elige qué versión conservar."
+            "value" : "Esta fila se borró en otro dispositivo. Mantener la mía la restaura; Usar la otra versión la deja borrada."
           }
         }
       }
