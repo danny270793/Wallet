@@ -3,8 +3,8 @@ import WalletCore
 
 /// What the server answers for one action.
 public enum ApplyOutcome: Equatable, Sendable {
-  /// Written now.
-  case applied
+  /// Written now. [stamps] is the `updatedAt` the server gave each row it wrote (row id to time).
+  case applied(stamps: [String: Date])
   /// Written before (same action id): nothing to do.
   case duplicate
   /// Refused because these rows changed on the server. Nothing was written.
@@ -97,10 +97,15 @@ public actor LedgerSync {
       return Self.result(for: error)
     }
 
-    for action in ledger.readyActions {
+    // Read each action from the queue right before sending it: an earlier action that was
+    // just applied may have re-based this one on the server's stamp.
+    for id in ledger.readyActions.map(\.id) {
+      guard let action = ledger.outbox.first(where: { $0.id == id }), action.status == .pending else { continue }
       do {
         switch try await remote.apply(action) {
-        case .applied, .duplicate:
+        case .applied(let stamps):
+          ledger.markApplied(action.id, stamps: stamps)
+        case .duplicate:
           ledger.markApplied(action.id)
         case .conflict(let ids):
           // Download the server's copies so the user can compare the two versions.

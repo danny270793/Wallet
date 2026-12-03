@@ -181,3 +181,39 @@ private func delete(_ id: String) -> LedgerItem {
   }
 }
 
+@Suite struct LocalLedgerStampTests {
+  @Test func appliedStampsBecomeTheRowsVersionAndRebaseWaitingChanges() {
+    let stamp = Date(timeIntervalSince1970: 1_800_000_900)
+    var ledger = LocalLedger(userId: "u")
+    let create = LedgerAction(label: "create", items: [upsert(tx("x", 5))])
+    let edit = LedgerAction(label: "edit", items: [upsert(tx("x", 9), base: when)])
+    ledger.enqueue(create, transactions: [tx("x", 5)])
+    ledger.enqueue(edit, transactions: [tx("x", 9)])
+
+    ledger.markApplied(create.id, stamps: ["x": stamp])
+
+    #expect(ledger.transactions["x"]?.updatedAt == stamp)
+    #expect(ledger.outbox.count == 1)
+    #expect(ledger.outbox[0].items[0].base == stamp)
+  }
+
+  @Test func aCreateWithoutABaseStaysWithoutOne() {
+    let stamp = Date(timeIntervalSince1970: 1_800_000_900)
+    var ledger = LocalLedger(userId: "u")
+    let first = LedgerAction(label: "create", items: [upsert(tx("x", 5))])
+    let second = LedgerAction(label: "create other", items: [upsert(tx("x", 6))])
+    ledger.enqueue(first, transactions: [tx("x", 5)])
+    ledger.enqueue(second, transactions: [tx("x", 6)])
+    ledger.markApplied(first.id, stamps: ["x": stamp])
+    #expect(ledger.outbox[0].items[0].base == nil)
+  }
+
+  @Test func appliedWithoutStampsKeepsWorkingAsBefore() {
+    var ledger = LocalLedger(userId: "u")
+    let a = LedgerAction(label: "add", items: [upsert(tx("x", 5))])
+    ledger.enqueue(a, transactions: [tx("x", 5)])
+    ledger.markApplied(a.id)
+    #expect(ledger.outbox.isEmpty)
+  }
+}
+
