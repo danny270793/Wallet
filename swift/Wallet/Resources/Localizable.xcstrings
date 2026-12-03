@@ -2140,13 +2140,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ changes need your decision"
+            "value" : "%1$@ to decide"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ cambios necesitan tu decisión"
+            "value" : "%1$@ por decidir"
           }
         }
       }
@@ -2157,13 +2157,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Offline · %1$@ changes saved on this device"
+            "value" : "Offline · %1$@ saved here"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sin conexión · %1$@ cambios guardados en este dispositivo"
+            "value" : "Sin conexión · %1$@ guardados aquí"
           }
         }
       }
@@ -2174,13 +2174,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ changes waiting to send"
+            "value" : "%1$@ to send"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ cambios por enviar"
+            "value" : "%1$@ por enviar"
           }
         }
       }
