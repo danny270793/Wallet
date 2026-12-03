@@ -114,6 +114,16 @@ extension LedgerItem {
 
 /// ISO-8601 with fractional seconds, which Postgres `timestamptz` reads exactly.
 public enum LedgerDates {
+  /// A version (a row's updatedAt) that survives being written back as text with milliseconds.
+  ///
+  /// A `Date` is a floating point number, so a server time like `.592` can sit a hair below
+  /// it (`.59199999`), and writing it back cuts it to `.591`: one millisecond older than the
+  /// server's copy, which the server reads as a change made elsewhere. This rounds to the
+  /// nearest millisecond and sits 0.2 ms above it, so cutting to milliseconds gives that value.
+  public static func version(_ date: Date) -> Date {
+    Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1000).rounded() / 1000 + 0.0002)
+  }
+
   public static func string(_ date: Date) -> String {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
