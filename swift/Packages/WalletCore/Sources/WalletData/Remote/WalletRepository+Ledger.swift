@@ -15,6 +15,12 @@ extension WalletRepository: LedgerRemote {
   /// The JSON array the RPC reads as `p_items`. Dates go out at millisecond
   /// precision, which the server compares against.
   static func itemsPayload(_ items: [LedgerItem]) throws -> AnyJSON {
+    // The version each row was last seen at must reach the server as the exact millisecond.
+    let items = items.map { item -> LedgerItem in
+      var item = item
+      item.base = item.base.map(LedgerDates.version)
+      return item
+    }
     let data = try WalletJSON.encoder.encode(items)
     return try JSONDecoder().decode(AnyJSON.self, from: data)
   }
