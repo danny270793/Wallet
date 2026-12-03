@@ -22,7 +22,10 @@ private func action(_ id: String, value: Double = -4) -> (LedgerAction, Transact
 private actor FakeRemote: LedgerRemote {
   var pullError: Error?
   var outcomes: [Result<ApplyOutcome, Error>] = []
+  var serverRows: [Transaction] = []
   private(set) var sent: [UUID] = []
+
+  func setServerRows(_ rows: [Transaction]) { serverRows = rows }
 
   func script(pull: Error? = nil, outcomes: [Result<ApplyOutcome, Error>]) {
     pullError = pull
@@ -31,7 +34,7 @@ private actor FakeRemote: LedgerRemote {
 
   func pullLedger() async throws -> (transactions: [Transaction], credits: [WalletCredit]) {
     if let pullError { throw pullError }
-    return ([], [])
+    return (serverRows, [])
   }
 
   func apply(_ action: LedgerAction) async throws -> ApplyOutcome {
@@ -141,3 +144,35 @@ private actor FakeRemote: LedgerRemote {
     #expect(await sync.current.outbox.count == 1)
   }
 }
+
+@Suite struct LedgerSyncConflictCopyTests {
+  @Test func aConflictKeepsTheServersCopyToCompareWith() async throws {
+    let remote = FakeRemote()
+    await remote.script(outcomes: [.success(.conflict(ids: ["x"]))])
+    let (a, mine) = action("x", value: -4)
+    await remote.setServerRows([{ var t = mine; t.value = -99; return t }()])
+    let sync = LedgerSync(userId: "u", store: LedgerStore(root: root()), remote: remote)
+    await sync.open()
+    try await sync.enqueue(a, transactions: [mine])
+
+    _ = await sync.sync()
+    #expect(await sync.current.serverCopy("x")?.value == -99)
+    #expect(await sync.current.transactions["x"]?.value == -4)
+  }
+
+  @Test func useTheOtherVersionShowsTheServersCopyAndDropsMine() async throws {
+    let remote = FakeRemote()
+    await remote.script(outcomes: [.success(.conflict(ids: ["x"]))])
+    let (a, mine) = action("x", value: -4)
+    await remote.setServerRows([{ var t = mine; t.value = -99; return t }()])
+    let sync = LedgerSync(userId: "u", store: LedgerStore(root: root()), remote: remote)
+    await sync.open()
+    try await sync.enqueue(a, transactions: [mine])
+    _ = await sync.sync()
+
+    try await sync.useServer(a.id)
+    #expect(await sync.current.outbox.isEmpty)
+    #expect(await sync.current.transactions["x"]?.value == -99)
+  }
+}
+
