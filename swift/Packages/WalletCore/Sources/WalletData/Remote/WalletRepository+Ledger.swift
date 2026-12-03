@@ -8,6 +8,8 @@ extension WalletRepository: LedgerRemote {
   private struct ApplyResponse: Decodable {
     var status: String
     var conflicts: [String]?
+    /// Row id to the updatedAt the server gave it (milliseconds, as the app keeps them).
+    var updatedAt: [String: String]?
   }
 
   /// The JSON array the RPC reads as `p_items`. Dates go out at millisecond
@@ -40,7 +42,7 @@ extension WalletRepository: LedgerRemote {
   }
 
   public func apply(_ action: LedgerAction) async throws -> ApplyOutcome {
-    if demo != nil { return .applied }
+    if demo != nil { return .applied(stamps: [:]) }
     let response: ApplyResponse = try await client.rpc(
       "wallet_apply_action",
       params: [
@@ -49,7 +51,9 @@ extension WalletRepository: LedgerRemote {
       ]
     ).execute().value
     switch response.status {
-    case "applied": return .applied
+    case "applied":
+      let stamps = (response.updatedAt ?? [:]).compactMapValues { WalletJSON.parseTimestamp($0) }
+      return .applied(stamps: stamps)
     case "duplicate": return .duplicate
     case "conflict": return .conflict(ids: response.conflicts ?? [])
     default: throw WalletError.invalidArgument("unexpected status from wallet_apply_action: \(response.status)")
