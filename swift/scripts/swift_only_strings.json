@@ -43,5 +43,18 @@
   "swiftDemoTryHint": {"en": "Explore the app with sample data. Nothing is saved or sent.", "es": "Explora la app con datos de ejemplo. Nada se guarda ni se envía."},
   "swiftDemoBannerTitle": {"en": "Demo mode", "es": "Modo demo"},
   "swiftDemoBannerBody": {"en": "You are looking at sample data made up just now. Changes stay on this device and disappear when you exit.", "es": "Estás viendo datos de ejemplo generados hace un momento. Los cambios se quedan en este dispositivo y desaparecen al salir."},
-  "swiftDemoExit": {"en": "Exit demo", "es": "Salir de la demo"}
+  "swiftDemoExit": {"en": "Exit demo", "es": "Salir de la demo"},
+  "ledgerAllSent": {"en": "Everything is sent.", "es": "Todo está enviado."},
+  "ledgerBannerConflict": {"en": "%1$@ changes need your decision", "es": "%1$@ cambios necesitan tu decisión"},
+  "ledgerBannerOffline": {"en": "Offline · %1$@ changes saved on this device", "es": "Sin conexión · %1$@ cambios guardados en este dispositivo"},
+  "ledgerBannerPending": {"en": "%1$@ changes waiting to send", "es": "%1$@ cambios por enviar"},
+  "ledgerConflictExplain": {"en": "This changed somewhere else after you edited it. Choose which version to keep.", "es": "Esto cambió en otro lugar después de que lo editaste. Elige qué versión conservar."},
+  "ledgerConflictSection": {"en": "Needs your decision", "es": "Necesita tu decisión"},
+  "ledgerDeleteLine": {"en": "Delete: %1$@", "es": "Borrar: %1$@"},
+  "ledgerKeepMine": {"en": "Keep mine", "es": "Mantener la mía"},
+  "ledgerSendNow": {"en": "Send now", "es": "Enviar ahora"},
+  "ledgerSyncTitle": {"en": "Sync", "es": "Sincronización"},
+  "ledgerUnsentOnSignOut": {"en": "%1$@ changes have not been sent and will be lost.", "es": "%1$@ cambios no se han enviado y se perderán."},
+  "ledgerUseServer": {"en": "Use the other version", "es": "Usar la otra versión"},
+  "ledgerWaitingSection": {"en": "Waiting to send", "es": "Por enviar"}
 }

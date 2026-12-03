@@ -92,6 +92,11 @@ struct SettingsView: View {
     .navigationTitle(L("settings"))
     .confirmationDialog(L(model.isDemo ? "swiftDemoExit" : "signOut"), isPresented: $confirmSignOut) {
       Button(L(model.isDemo ? "swiftDemoExit" : "signOut"), role: .destructive) { Task { await model.signOut() } }
+    } message: {
+      // Signing out erases the device copy: say so when something has not been sent yet.
+      if !model.isDemo, model.unsentCount > 0 {
+        Text(L("ledgerUnsentOnSignOut", model.unsentCount))
+      }
     }
     .sheet(isPresented: $changingEmail) { ChangeEmailSheet { notice = L("settingsChangeEmailSuccess") } }
     .sheet(isPresented: $changingPassword) { ChangePasswordSheet { notice = L("settingsChangePasswordSuccess") } }

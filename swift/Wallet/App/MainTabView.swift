@@ -40,5 +40,6 @@ struct MainTabView: View {
     }
     .tabBarMinimizeBehavior(.onScrollDown)
     .tabViewStyle(.sidebarAdaptable)
+    .safeAreaInset(edge: .top, spacing: 0) { SyncBanner() }
   }
 }

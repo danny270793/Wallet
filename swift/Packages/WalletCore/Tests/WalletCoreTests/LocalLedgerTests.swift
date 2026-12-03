@@ -99,6 +99,26 @@ private func delete(_ id: String) -> LedgerItem {
   }
 }
 
+@Suite struct LocalLedgerPullTests {
+  @Test func aNewLedgerHasNeverPulled() {
+    #expect(LocalLedger(userId: "u").lastPulledAt == nil)
+  }
+
+  @Test func aPullRecordsWhenItHappenedAndSurvivesRestart() throws {
+    var ledger = LocalLedger(userId: "u")
+    ledger.merge(serverTransactions: [], serverCredits: [], now: when)
+    #expect(ledger.lastPulledAt == when)
+    let back = try JSONDecoder().decode(LocalLedger.self, from: JSONEncoder().encode(ledger))
+    #expect(back.lastPulledAt == when)
+  }
+
+  @Test func aFileSavedBeforeThisFieldExistedStillLoads() throws {
+    let old = #"{"userId":"u","transactions":{},"credits":{},"outbox":[],"deleted":[]}"#
+    let ledger = try JSONDecoder().decode(LocalLedger.self, from: Data(old.utf8))
+    #expect(ledger.lastPulledAt == nil)
+  }
+}
+
 @Suite struct LedgerActionPayloadTests {
   @Test func transactionRowUsesTheRpcColumnNames() {
     let row = LedgerItem.transactionRow(tx("x", -10, account: nil, card: "card"))
