@@ -14,13 +14,23 @@ public struct LedgerItem: Codable, Hashable, Sendable {
   public var base: Date?
   /// The full row to write (upsert only). Shape matches `wallet_apply_action`.
   public var row: [String: JSONValue]?
+  /// The columns the user changed. Only these are written, so an edit of one field does not
+  /// undo an edit of another made elsewhere. Nil writes the whole row (creates, rebuilt plans).
+  public var fields: [String]?
+  /// "Keep mine" on a row deleted elsewhere: write it and bring it back.
+  public var restore: Bool?
 
-  public init(entity: Entity, op: Op, id: String, base: Date? = nil, row: [String: JSONValue]? = nil) {
+  public init(
+    entity: Entity, op: Op, id: String, base: Date? = nil, row: [String: JSONValue]? = nil,
+    fields: [String]? = nil, restore: Bool? = nil
+  ) {
     self.entity = entity
     self.op = op
     self.id = id
     self.base = base
     self.row = row
+    self.fields = fields
+    self.restore = restore
   }
 }
 

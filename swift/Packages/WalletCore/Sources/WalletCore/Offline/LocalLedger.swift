@@ -116,7 +116,10 @@ public struct LocalLedger: Codable, Sendable, Equatable {
   /// "Keep mine": send the action again without the base, so it overwrites the server.
   public mutating func keepMine(_ actionId: UUID) {
     guard let i = outbox.firstIndex(where: { $0.id == actionId }) else { return }
-    for j in outbox[i].items.indices { outbox[i].items[j].base = nil }
+    for j in outbox[i].items.indices {
+      outbox[i].items[j].base = nil
+      outbox[i].items[j].restore = true
+    }
     outbox[i].status = .pending
     outbox[i].conflictIds = []
   }
