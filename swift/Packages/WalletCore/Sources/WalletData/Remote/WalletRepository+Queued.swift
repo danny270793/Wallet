@@ -7,9 +7,9 @@ extension WalletRepository {
   /// Saves [d] as a new row (id nil) or as an update of [id].
   func queueSave(id: String?, _ d: TransactionDraft, sync: LedgerSync) async throws {
     let rowId = id ?? UUID().uuidString.lowercased()
-    let base = id == nil ? nil : await sync.current.transactions[rowId]?.updatedAt
+    let previous = id == nil ? nil : await sync.current.transactions[rowId]
     let (action, row) = LedgerBuilders.saveTransaction(
-      id: rowId, userId: try requireUser(), draft: d, base: base, now: .now)
+      id: rowId, userId: try requireUser(), draft: d, base: previous?.updatedAt, now: .now, previous: previous)
     try await sync.enqueue(action, transactions: [row])
     _ = await sync.sync()
   }
