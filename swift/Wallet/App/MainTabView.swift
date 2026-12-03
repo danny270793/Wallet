@@ -23,7 +23,7 @@ struct MainTabView: View {
   var body: some View {
     TabView(selection: $tab) {
       Tab(L("tabActivity"), systemImage: "list.bullet.rectangle.portrait", value: .activity) {
-        NavigationStack { TransactionsView() }
+        NavigationStack { TransactionsView().safeAreaInset(edge: .top, spacing: 0) { SyncBanner() } }
       }
       Tab(L("creditsNav"), systemImage: "calendar.badge.clock", value: .credits) {
         CreditsView()
@@ -40,6 +40,5 @@ struct MainTabView: View {
     }
     .tabBarMinimizeBehavior(.onScrollDown)
     .tabViewStyle(.sidebarAdaptable)
-    .safeAreaInset(edge: .top, spacing: 0) { SyncBanner() }
   }
 }
