@@ -39,6 +39,23 @@ final class AppModel {
       // `-startDemo YES` opens straight into demo mode (handy for simulator screenshots).
       if UserDefaults.standard.bool(forKey: "startDemo") { startDemo() }
     #endif
+    if isSignedIn { attachLedger() }
+  }
+
+  /// Puts the device ledger in front of the repository for the signed-in user:
+  /// writes are queued and sent by `LedgerSync`, and month reads come from the device.
+  /// Off unless the `offlineQueue` setting is on, so the default behaviour is unchanged.
+  func attachLedger() {
+    guard UserDefaults.standard.bool(forKey: "offlineQueue"), let repo = liveRepo, let uid = repo.userId else {
+      return
+    }
+    Task {
+      let sync = LedgerSync(userId: uid, store: .shared, remote: repo)
+      await sync.open()
+      await repo.ledgerQueue.attach(sync)
+      _ = await sync.sync()
+      dataVersion += 1
+    }
   }
 
   private func observeAuth(_ repo: WalletRepository) async {
@@ -51,7 +68,10 @@ final class AppModel {
     }
   }
 
-  func didSignIn() { isSignedIn = true }
+  func didSignIn() {
+    isSignedIn = true
+    attachLedger()
+  }
 
   /// Enters demo mode: a new fake ledger dated around today, kept in memory.
   /// Nothing is sent to Supabase, saved to disk or reported to `wallet_actions`.
@@ -72,6 +92,11 @@ final class AppModel {
       isSignedIn = liveRepo?.hasSession ?? false
       dataVersion += 1
       return
+    }
+    // Sign-out erases this user's device copy, including changes not yet sent.
+    if let liveRepo {
+      await liveRepo.ledgerQueue.attach(nil)
+      if let uid = liveRepo.userId { try? await LedgerStore.shared.erase(userId: uid) }
     }
     try? await repo?.signOut()
     isSignedIn = false

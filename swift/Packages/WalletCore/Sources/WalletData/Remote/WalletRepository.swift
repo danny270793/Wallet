@@ -60,6 +60,9 @@ public final class WalletRepository: Sendable {
   /// In-memory ledger of demo mode; nil for a real repository. Every method
   /// answers from it first, so a demo repository never reaches Supabase.
   let demo: DemoStore?
+  /// The device ledger. Empty until the app attaches one after sign-in; while
+  /// empty, writes and month reads keep the direct path.
+  public let ledgerQueue = LedgerQueue()
 
   /// With [borrowsSession] (the watch) the client doesn't sign in at all: every
   /// request carries the access token the paired iPhone handed over. Supabase
@@ -118,7 +121,7 @@ public final class WalletRepository: Sendable {
     return client.auth.currentSession != nil
   }
 
-  private func requireUser() throws -> String {
+  func requireUser() throws -> String {
     guard let id = userId else { throw WalletError.notSignedIn }
     return id
   }
@@ -474,6 +477,10 @@ public final class WalletRepository: Sendable {
     let start = WalletCalendar.startOfMonth(month)
     let end = WalletCalendar.monthStart(month, offset: 1)
     if let demo { return Served(await demo.listTransactions(from: start, to: end), fromCache: false) }
+    if let sync = await ledgerQueue.current() {
+      let rows = LedgerBuilders.monthRows(await sync.current, start: start, end: end)
+      return Served(await named(rows), fromCache: false)
+    }
     return try await cached(CacheKey.month(start)) {
       try await client.from("wallet_transactions").select(Self.txSelect).is("deletedAt", value: nil)
         .is("paidByTransactionId", value: nil)
@@ -638,6 +645,10 @@ public final class WalletRepository: Sendable {
       await demo.createTransaction(d)
       return
     }
+    if let sync = await ledgerQueue.current() {
+      try await queueSave(id: nil, d, sync: sync)
+      return
+    }
     try await client.from("wallet_transactions").insert(TxRow(draft: d, userId: requireUser())).execute()
   }
 
@@ -662,11 +673,19 @@ public final class WalletRepository: Sendable {
 
   public func updateTransaction(id: String, _ d: TransactionDraft) async throws {
     if let demo { return await demo.updateTransaction(id: id, d) }
+    if let sync = await ledgerQueue.current() {
+      try await queueSave(id: id, d, sync: sync)
+      return
+    }
     try await client.from("wallet_transactions").update(TxRow(draft: d, userId: nil)).eq("id", value: id).execute()
   }
 
   public func deleteTransaction(id: String) async throws {
     if let demo { return try await demo.deleteTransaction(id: id) }
+    if let sync = await ledgerQueue.current() {
+      try await queueDelete(id: id, sync: sync)
+      return
+    }
     try await softDelete("soft_delete_wallet_transaction", id: id)
   }
 
