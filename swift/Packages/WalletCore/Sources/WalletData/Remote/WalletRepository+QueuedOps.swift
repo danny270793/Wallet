@@ -147,4 +147,82 @@ extension WalletRepository {
     if paidAny { _ = await sync.sync() }
     return paidAny
   }
+
+  /// Rewrites a deferred purchase after its grace or term changed, in one action: the credit
+  /// header, every installment that stays (with the updatedAt last seen), new installments
+  /// for extra months, and deletes for the ones past the new term.
+  func queuedReschedule(
+    creditKey: String, _ d: TransactionDraft, grace: Int, term: Int, schedule: [Date], parts: [Double],
+    siblings: [Transaction], credit wc: WalletCredit?, sync: LedgerSync
+  ) async throws {
+    let uid = try requireUser()
+    let now = Date.now
+    let ledger = await sync.current
+    let base = ledger.credits[creditKey]?.updatedAt ?? wc?.updatedAt
+    var header = wc ?? WalletCredit(
+      id: creditKey, userId: uid, transactedAt: d.transactedAt, graceMonths: grace, termMonths: term,
+      createdAt: now, updatedAt: now)
+    header.transactedAt = d.transactedAt
+    header.graceMonths = grace
+    header.termMonths = term
+    var items: [LedgerItem] = [
+      LedgerItem(entity: .credit, op: .upsert, id: creditKey, base: base, row: LedgerItem.creditRow(header))
+    ]
+    var shown: [Transaction] = []
+    for i in 0..<term {
+      var row = d
+      row.description = CreditDescription.prefixed(current: i + 1, total: term, note: d.description)
+      row.transactedAt = schedule[i]
+      row.value = parts[i]
+      row.creditId = creditKey
+      if i < siblings.count {
+        row.transferGroupId = siblings[i].transferGroupId
+        let kept = LedgerBuilders.saveTransaction(
+          id: siblings[i].id, userId: uid, draft: row, base: siblings[i].updatedAt, now: now).row
+        items.append(
+          LedgerItem(entity: .transaction, op: .upsert, id: kept.id, base: siblings[i].updatedAt,
+                     row: LedgerItem.transactionRow(kept)))
+        shown.append(kept)
+      } else {
+        row.transferGroupId = nil
+        let added = rowFor(row, id: newId(), userId: uid, now: now)
+        items.append(LedgerItem(entity: .transaction, op: .upsert, id: added.id, row: LedgerItem.transactionRow(added)))
+        shown.append(added)
+      }
+    }
+    for s in siblings.dropFirst(term) {
+      items.append(LedgerItem(entity: .transaction, op: .delete, id: s.id, base: s.updatedAt))
+    }
+    try await sync.enqueue(LedgerAction(label: "reschedule credit", items: items), transactions: shown, credits: [header])
+    _ = await sync.sync()
+  }
+
+  /// Balance adjustment: one row on the device. The "Adjustment" category and tag are
+  /// looked up first; they are created on the server only the first time (needs a connection then).
+  func queuedAdjust(_ leg: Leg, delta: Double, label: String, sync: LedgerSync) async throws {
+    let uid = try requireUser()
+    let categoryId: String
+    if let c = try await categories().value.first(where: { $0.name == label }) {
+      categoryId = c.id
+    } else {
+      categoryId = try await createCategory(name: label).id
+    }
+    let tagId: String
+    if let t = try await tags().value.first(where: { $0.name == label }) {
+      tagId = t.id
+    } else {
+      tagId = try await createTag(name: label).id
+    }
+    let row = rowFor(
+      TransactionDraft(
+        accountId: leg.accountId, cardId: leg.cardId, categoryId: categoryId, tagId: tagId, description: label,
+        transactedAt: .now, value: delta),
+      id: newId(), userId: uid, now: .now)
+    try await sync.enqueue(
+      LedgerAction(label: "balance adjustment", items: [
+        LedgerItem(entity: .transaction, op: .upsert, id: row.id, row: LedgerItem.transactionRow(row))
+      ]),
+      transactions: [row])
+    _ = await sync.sync()
+  }
 }
