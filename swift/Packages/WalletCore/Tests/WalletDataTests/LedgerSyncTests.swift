@@ -24,6 +24,8 @@ private actor FakeRemote: LedgerRemote {
   var outcomes: [Result<ApplyOutcome, Error>] = []
   var serverRows: [Transaction] = []
   private(set) var sent: [UUID] = []
+  /// The base of the first item of each action, as it was when sent.
+  private(set) var sentBases: [Date?] = []
 
   func setServerRows(_ rows: [Transaction]) { serverRows = rows }
 
@@ -39,7 +41,8 @@ private actor FakeRemote: LedgerRemote {
 
   func apply(_ action: LedgerAction) async throws -> ApplyOutcome {
     sent.append(action.id)
-    guard !outcomes.isEmpty else { return .applied }
+    sentBases.append(action.items.first?.base)
+    guard !outcomes.isEmpty else { return .applied(stamps: [:]) }
     return try outcomes.removeFirst().get()
   }
 }
@@ -173,6 +176,30 @@ private actor FakeRemote: LedgerRemote {
     try await sync.useServer(a.id)
     #expect(await sync.current.outbox.isEmpty)
     #expect(await sync.current.transactions["x"]?.value == -99)
+  }
+}
+
+@Suite struct LedgerSyncStampTests {
+  @Test func anEditQueuedAfterACreateUsesTheStampTheServerGave() async throws {
+    let serverTime = Date(timeIntervalSince1970: 1_800_000_900)
+    let remote = FakeRemote()
+    await remote.script(outcomes: [.success(.applied(stamps: ["x": serverTime]))])
+    let sync = LedgerSync(userId: "u", store: LedgerStore(root: root()), remote: remote)
+    await sync.open()
+
+    // Create, then edit before the create has been sent: the edit's base is the device clock.
+    let (create, row) = action("x", value: -10)
+    try await sync.enqueue(create, transactions: [row])
+    let edit = LedgerBuilders.saveTransaction(
+      id: "x", userId: "u", draft: WalletRepository.TransactionDraft(
+        accountId: "acc", description: "x", transactedAt: when, value: -15),
+      base: row.updatedAt, now: when)
+    try await sync.enqueue(edit.action, transactions: [edit.row])
+
+    // The server applies the create and tells us its own stamp. The edit must now start from it.
+    await remote.script(outcomes: [.success(.applied(stamps: ["x": serverTime])), .success(.applied(stamps: [:]))])
+    #expect(await sync.sync() == .synced)
+    #expect(await remote.sentBases == [nil, serverTime])
   }
 }
 
