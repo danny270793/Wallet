@@ -68,6 +68,12 @@ extension WalletRepository {
       let schedule = try DeferredCreditSchedule.installments(
         purchase: d.transactedAt, graceMonths: grace, termMonths: nt, cardCutDay: card.cutDay)
       let parts = splitEqualAmountParts(d.value, nt)
+      if let sync = await ledgerQueue.current() {
+        try await queuedReschedule(
+          creditKey: creditKey, d, grace: grace, term: nt, schedule: schedule, parts: parts, siblings: siblings,
+          credit: wc, sync: sync)
+        return
+      }
       for i in 0..<nt {
         var row = d
         row.description = CreditDescription.prefixed(current: i + 1, total: nt, note: d.description)
@@ -186,6 +192,10 @@ extension WalletRepository {
   public func adjustBalance(_ leg: Leg, delta: Double) async throws {
     guard abs(delta) >= 1e-9 else { return }
     let label = Self.adjustmentLabel
+    if let sync = await ledgerQueue.current() {
+      try await queuedAdjust(leg, delta: delta, label: label, sync: sync)
+      return
+    }
     let categoryId: String
     if let c = try await categories().value.first(where: { $0.name == label }) {
       categoryId = c.id
