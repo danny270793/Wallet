@@ -1,0 +1,40 @@
+import Foundation
+import WalletCore
+
+/// The queued path: each write becomes one action on the device ledger, which is
+/// shown at once and sent to the server by `LedgerSync`.
+extension WalletRepository {
+  /// Saves [d] as a new row (id nil) or as an update of [id].
+  func queueSave(id: String?, _ d: TransactionDraft, sync: LedgerSync) async throws {
+    let rowId = id ?? UUID().uuidString.lowercased()
+    let base = id == nil ? nil : await sync.current.transactions[rowId]?.updatedAt
+    let (action, row) = LedgerBuilders.saveTransaction(
+      id: rowId, userId: try requireUser(), draft: d, base: base, now: .now)
+    try await sync.enqueue(action, transactions: [row])
+    _ = await sync.sync()
+  }
+
+  /// Soft-deletes [id] on the device, then tries to send it.
+  func queueDelete(id: String, sync: LedgerSync) async throws {
+    let base = await sync.current.transactions[id]?.updatedAt
+    try await sync.enqueue(LedgerBuilders.deleteTransaction(id: id, base: base))
+    _ = await sync.sync()
+  }
+
+  /// Fills the account, card, category and tag names that rows created on this
+  /// device do not have yet. Names come from the same lists the screens use.
+  func named(_ rows: [Transaction]) async -> [Transaction] {
+    let accounts = (try? await self.accounts().value) ?? []
+    let cards = (try? await self.cards().value) ?? []
+    let categories = (try? await self.categories().value) ?? []
+    let tags = (try? await self.tags().value) ?? []
+    return rows.map { row in
+      var t = row
+      if t.accountName == nil, let id = t.accountId { t.accountName = accounts.first { $0.id == id }?.name }
+      if t.cardName == nil, let id = t.cardId { t.cardName = cards.first { $0.id == id }?.name }
+      if t.categoryName == nil, let id = t.categoryId { t.categoryName = categories.first { $0.id == id }?.name }
+      if t.tagName == nil, let id = t.tagId { t.tagName = tags.first { $0.id == id }?.name }
+      return t
+    }
+  }
+}
