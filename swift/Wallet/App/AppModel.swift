@@ -28,6 +28,9 @@ final class AppModel {
   private(set) var ledgerConflicts: [LedgerAction] = []
   private(set) var isOnline = true
   private var ledgerSync: LedgerSync?
+  /// True once the device copy stands in front of the repository. That waits for the first
+  /// download: before it the copy is empty, so the lists keep reading the server.
+  private var ledgerAttached = false
   private var networkTask: Task<Void, Never>?
 
   /// Changes that would be lost if the user signed out now.
@@ -60,10 +63,8 @@ final class AppModel {
     Task {
       let sync = LedgerSync(userId: uid, store: .shared, remote: repo)
       await sync.open()
-      await repo.ledgerQueue.attach(sync)
       ledgerSync = sync
       await refreshLedgerStatus()
-      dataVersion += 1
       await syncNow()
     }
     networkTask?.cancel()
@@ -79,6 +80,11 @@ final class AppModel {
   func syncNow() async {
     guard let sync = ledgerSync else { return }
     _ = await sync.sync()
+    // Put the device copy in front of the screens only after a download has filled it.
+    if !ledgerAttached, await sync.current.lastPulledAt != nil, let repo = liveRepo {
+      await repo.ledgerQueue.attach(sync)
+      ledgerAttached = true
+    }
     await refreshLedgerStatus()
     dataVersion += 1
   }
@@ -150,6 +156,7 @@ final class AppModel {
     networkTask?.cancel()
     networkTask = nil
     ledgerSync = nil
+    ledgerAttached = false
     ledgerPending = 0
     ledgerConflicts = []
     if let liveRepo {
