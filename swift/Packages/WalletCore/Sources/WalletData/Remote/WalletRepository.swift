@@ -191,11 +191,13 @@ public final class WalletRepository: Sendable {
 
   public func accounts() async throws -> Served<[Account]> {
     if let demo { return Served(await demo.listAccounts(), fromCache: false) }
-    return try await cached(CacheKey.accounts) {
+    let served: Served<[Account]> = try await cached(CacheKey.accounts) {
       try await client.from("wallet_accounts_with_balance")
         .select("id, userId, name, createdAt, updatedAt, deletedAt, balance")
         .is("deletedAt", value: nil).order("createdAt").execute().value
     }
+    guard let sync = await ledgerQueue.current() else { return served }
+    return Served(LedgerReads.accounts(served.value, await sync.current), fromCache: served.fromCache)
   }
 
   @discardableResult
@@ -220,13 +222,15 @@ public final class WalletRepository: Sendable {
 
   public func cards() async throws -> Served<[Card]> {
     if let demo { return Served(await demo.listCards(), fromCache: false) }
-    return try await cached(CacheKey.cards) {
+    let served: Served<[Card]> = try await cached(CacheKey.cards) {
       try await client.from("wallet_cards_with_balance")
         .select(
           "id, userId, name, type, cutDay, payDay, nominalInterestRate, createdAt, updatedAt, deletedAt, balance"
         )
         .is("deletedAt", value: nil).order("createdAt").execute().value
     }
+    guard let sync = await ledgerQueue.current() else { return served }
+    return Served(LedgerReads.cards(served.value, await sync.current), fromCache: served.fromCache)
   }
 
   struct CardRow: Encodable {
@@ -497,6 +501,10 @@ public final class WalletRepository: Sendable {
       let end = WalletCalendar.date(WalletCalendar.year(year) + 1, 1)
       return Served(await demo.listTransactions(before: end), fromCache: false)
     }
+    if let sync = await ledgerQueue.current() {
+      let rows = LedgerReads.throughYear(await sync.current, year: WalletCalendar.year(year))
+      return Served(await named(rows), fromCache: false)
+    }
     let end = WalletJSON.formatTimestamp(WalletCalendar.date(WalletCalendar.year(year) + 1, 1))
     return try await cached(CacheKey.year(year)) {
       var out: [Transaction] = []
@@ -522,6 +530,9 @@ public final class WalletRepository: Sendable {
         from: WalletCalendar.date(year, 1), to: WalletCalendar.date(year + 1, 1))
       return Served(rows, fromCache: false)
     }
+    if let sync = await ledgerQueue.current() {
+      return Served(await named(LedgerReads.inYear(await sync.current, year: year)), fromCache: false)
+    }
     let start = WalletJSON.formatTimestamp(WalletCalendar.date(year, 1))
     let end = WalletJSON.formatTimestamp(WalletCalendar.date(year + 1, 1))
     return try await cached(CacheKey.yearOnly(year)) {
@@ -546,6 +557,9 @@ public final class WalletRepository: Sendable {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return [] }
     if let demo { return await demo.search(q, limit: limit) }
+    if let sync = await ledgerQueue.current() {
+      return await named(LedgerReads.search(await sync.current, query: q, limit: limit))
+    }
     let escaped = q.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
       .replacingOccurrences(of: "_", with: "\\_")
     return try await client.from("wallet_transactions").select(Self.txSelect).is("deletedAt", value: nil)
@@ -560,6 +574,10 @@ public final class WalletRepository: Sendable {
   /// need them, because the payment was credited to the card.
   public func creditInstallments(includePaid: Bool = false) async throws -> Served<[Transaction]> {
     if let demo { return Served(await demo.listCreditInstallments(includePaid: includePaid), fromCache: false) }
+    if let sync = await ledgerQueue.current() {
+      return Served(
+        await named(LedgerReads.creditInstallments(await sync.current, includePaid: includePaid)), fromCache: false)
+    }
     return try await cached(includePaid ? CacheKey.creditTotals : CacheKey.creditGroups) {
       var query = client.from("wallet_transactions").select(Self.txSelect).not("creditId", operator: .is, value: "null")
         .is("deletedAt", value: nil)
@@ -572,6 +590,9 @@ public final class WalletRepository: Sendable {
   public func installments(credit: String) async throws -> [Transaction] {
     guard !credit.isEmpty else { return [] }
     if let demo { return await demo.installments(credit: credit) }
+    if let sync = await ledgerQueue.current() {
+      return await named(LedgerReads.installments(await sync.current, credit: credit))
+    }
     return try await cached(CacheKey.credit(credit)) {
       try await client.from("wallet_transactions").select(Self.txSelect).eq("creditId", value: credit)
         .is("deletedAt", value: nil).order("transactedAt", ascending: true).execute().value
@@ -716,6 +737,7 @@ public final class WalletRepository: Sendable {
   public func credit(id: String) async throws -> WalletCredit? {
     guard !id.isEmpty else { return nil }
     if let demo { return await demo.credit(id: id) }
+    if let sync = await ledgerQueue.current(), let local = await sync.current.credits[id] { return local }
     return try await readThroughItem(user: userId, key: CacheKey.walletCredit(id), cache: cache) {
       let rows: [WalletCredit] = try await client.from("wallet_credits").select(Self.creditSelect).eq("id", value: id)
         .limit(1).execute().value
