@@ -23,8 +23,8 @@ private let when = Date(timeIntervalSince1970: 1_800_000_000.123)
     #expect(first["entity"] == .string("transaction"))
     #expect(first["op"] == .string("upsert"))
     #expect(first["id"] == .string("x"))
-    // Millisecond precision, the same value the app shows as the base.
-    #expect(first["base"] == .string(WalletJSON.formatTimestamp(when)))
+    // Millisecond precision. Written literally: the plain date formatter cuts .123 to .122.
+    #expect(first["base"] == .string("2027-01-15T08:00:00.123Z"))
 
     guard case .object(let row) = first["row"] else {
       Issue.record("row is not an object")
