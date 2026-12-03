@@ -23,6 +23,10 @@ extension WalletRepository {
     }
     let schedule = try DeferredCreditSchedule.installments(
       purchase: d.transactedAt, graceMonths: grace, termMonths: termMonths, cardCutDay: card.cutDay)
+    if let sync = await ledgerQueue.current() {
+      try await queuedDeferred(d, grace: grace, termMonths: termMonths, parts: parts, schedule: schedule, sync: sync)
+      return
+    }
     let header = try await insertCredit(
       transactedAt: d.transactedAt, graceMonths: grace, termMonths: termMonths, description: d.description)
     for i in 0..<termMonths {
@@ -104,6 +108,10 @@ extension WalletRepository {
 
   /// Deletes a row; with [creditKey], every installment of that purchase.
   public func deleteTransaction(id: String, creditKey: String?) async throws {
+    if let sync = await ledgerQueue.current() {
+      try await queuedDeleteGroup(id: id, creditKey: creditKey, sync: sync)
+      return
+    }
     var ids: [String] = [id]
     if let creditKey, !creditKey.isEmpty {
       for t in try await installments(credit: creditKey) where !ids.contains(t.id) { ids.append(t.id) }
@@ -112,6 +120,10 @@ extension WalletRepository {
   }
 
   public func deleteTransactions(_ ids: [String]) async throws {
+    if let sync = await ledgerQueue.current() {
+      try await queuedDeleteMany(ids, sync: sync)
+      return
+    }
     for id in Array(Set(ids)) { try await deleteTransaction(id: id) }
   }
 
@@ -132,6 +144,10 @@ extension WalletRepository {
   public func transfer(from source: Leg, to target: Leg, amount: Double, at date: Date) async throws {
     guard source != target else { throw WalletError.invalidArgument("source and target payment method must differ") }
     guard amount > 0 else { throw WalletError.invalidArgument("amount must be positive") }
+    if let sync = await ledgerQueue.current() {
+      try await queuedTransfer(from: source, to: target, amount: amount, at: date, sync: sync)
+      return
+    }
     let group = UUID().uuidString.lowercased()
     try await createTransaction(
       TransactionDraft(
@@ -149,6 +165,11 @@ extension WalletRepository {
   ) async throws {
     guard let gid = source.transferGroupId, !gid.isEmpty, gid == target.transferGroupId else {
       throw WalletError.invalidArgument("updateTransfer: invalid or mismatched group id")
+    }
+    if let sync = await ledgerQueue.current() {
+      try await queuedUpdateTransfer(
+        source: source, target: target, from: s, to: t, amount: amount, at: date, ignore: ignore, sync: sync)
+      return
     }
     for (row, leg, value) in [(source, s, -amount), (target, t, amount)] {
       try await updateTransaction(
@@ -194,6 +215,9 @@ extension WalletRepository {
   public func payOffCredits(
     _ creditKeys: [String], fromAccount accountId: String, description: String, at date: Date = .now
   ) async throws -> Bool {
+    if let sync = await ledgerQueue.current() {
+      return try await queuedPayOff(creditKeys, fromAccount: accountId, description: description, at: date, sync: sync)
+    }
     var pendingByCard: [String: [Transaction]] = [:]
     for key in creditKeys {
       for t in try await installments(credit: key) {
