@@ -22,6 +22,16 @@ final class AppModel {
   private(set) var dataVersion = 0
   /// Message of the last failed write, shown as an alert.
   var actionError: String?
+  /// Changes saved on this device and not sent yet.
+  private(set) var ledgerPending = 0
+  /// Changes the server refused because the same record changed elsewhere; the user decides.
+  private(set) var ledgerConflicts: [LedgerAction] = []
+  private(set) var isOnline = true
+  private var ledgerSync: LedgerSync?
+  private var networkTask: Task<Void, Never>?
+
+  /// Changes that would be lost if the user signed out now.
+  var unsentCount: Int { ledgerPending + ledgerConflicts.count }
 
   init() {
     let live = WalletConfig.fromBundle().map { WalletRepository(config: $0) }
@@ -42,20 +52,62 @@ final class AppModel {
     if isSignedIn { attachLedger() }
   }
 
-  /// Puts the device ledger in front of the repository for the signed-in user:
-  /// writes are queued and sent by `LedgerSync`, and month reads come from the device.
-  /// Off unless the `offlineQueue` setting is on, so the default behaviour is unchanged.
+  /// Puts the device ledger in front of the repository for the signed-in user: writes are
+  /// saved on the device first and sent by `LedgerSync`, and every list reads the device copy,
+  /// so the app works the same online and offline. Sends again whenever the network returns.
   func attachLedger() {
-    guard UserDefaults.standard.bool(forKey: "offlineQueue"), let repo = liveRepo, let uid = repo.userId else {
-      return
-    }
+    guard let repo = liveRepo, let uid = repo.userId, ledgerSync == nil else { return }
     Task {
       let sync = LedgerSync(userId: uid, store: .shared, remote: repo)
       await sync.open()
       await repo.ledgerQueue.attach(sync)
-      _ = await sync.sync()
+      ledgerSync = sync
+      await refreshLedgerStatus()
       dataVersion += 1
+      await syncNow()
     }
+    networkTask?.cancel()
+    networkTask = Task {
+      for await online in NetworkMonitor().updates {
+        isOnline = online
+        if online { await syncNow() }
+      }
+    }
+  }
+
+  /// Sends what is waiting and brings the server's changes in.
+  func syncNow() async {
+    guard let sync = ledgerSync else { return }
+    _ = await sync.sync()
+    await refreshLedgerStatus()
+    dataVersion += 1
+  }
+
+  /// Counts what is pending and what needs a decision, from the device ledger.
+  func refreshLedgerStatus() async {
+    guard let sync = ledgerSync else {
+      ledgerPending = 0
+      ledgerConflicts = []
+      return
+    }
+    let ledger = await sync.current
+    ledgerPending = ledger.pendingCount
+    ledgerConflicts = ledger.outbox.filter { $0.status == .conflict }
+  }
+
+  /// The device ledger, for the sync screen.
+  func currentLedger() async -> LocalLedger? { await ledgerSync?.current }
+
+  /// "Keep mine": send the conflicted change again so it replaces the other version.
+  func keepMine(_ id: UUID) async {
+    try? await ledgerSync?.keepMine(id)
+    await syncNow()
+  }
+
+  /// "Use the other version": drop my change and show what the server has.
+  func useServer(_ id: UUID) async {
+    try? await ledgerSync?.discard(id)
+    await syncNow()
   }
 
   private func observeAuth(_ repo: WalletRepository) async {
@@ -93,7 +145,13 @@ final class AppModel {
       dataVersion += 1
       return
     }
-    // Sign-out erases this user's device copy, including changes not yet sent.
+    // Sign-out erases this user's device copy, including changes not yet sent. The
+    // sign-out screen warns about them first (`unsentCount`).
+    networkTask?.cancel()
+    networkTask = nil
+    ledgerSync = nil
+    ledgerPending = 0
+    ledgerConflicts = []
     if let liveRepo {
       await liveRepo.ledgerQueue.attach(nil)
       if let uid = liveRepo.userId { try? await LedgerStore.shared.erase(userId: uid) }
@@ -109,6 +167,7 @@ final class AppModel {
     do {
       try await action(repo)
       dataVersion += 1
+      await refreshLedgerStatus()
       return true
     } catch {
       AppLog.error(label, error)
