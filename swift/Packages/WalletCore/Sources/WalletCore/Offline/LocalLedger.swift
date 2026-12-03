@@ -5,6 +5,9 @@ import Foundation
 /// or not. Pure value type: no network, no disk.
 public struct LocalLedger: Codable, Sendable, Equatable {
   public var userId: String?
+  /// When the server's copy was last downloaded. Nil until the first successful pull:
+  /// until then the device copy is empty and must not stand in for the server.
+  public private(set) var lastPulledAt: Date?
   public private(set) var transactions: [String: Transaction] = [:]
   public private(set) var credits: [String: WalletCredit] = [:]
   /// Actions waiting for the server, oldest first.
@@ -94,7 +97,8 @@ public struct LocalLedger: Codable, Sendable, Equatable {
   // MARK: Pulling
 
   /// Replaces the known rows with the server's, keeping what the user changed and has not sent yet.
-  public mutating func merge(serverTransactions: [Transaction], serverCredits: [WalletCredit]) {
+  public mutating func merge(serverTransactions: [Transaction], serverCredits: [WalletCredit], now: Date = .now) {
+    lastPulledAt = now
     let pending = Set(outbox.flatMap { $0.items.map(\.id) })
     var merged: [String: Transaction] = [:]
     for t in serverTransactions { merged[t.id] = t }
