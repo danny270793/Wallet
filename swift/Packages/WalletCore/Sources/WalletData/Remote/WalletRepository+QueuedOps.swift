@@ -34,7 +34,7 @@ extension WalletRepository {
     }
     let built = LedgerBuilders.deferredPurchase(credit: credit, installments: rows)
     try await sync.enqueue(built.action, transactions: built.rows, credits: [built.credit])
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Both legs of a transfer.
@@ -54,7 +54,7 @@ extension WalletRepository {
       id: newId(), userId: uid, now: now)
     let built = LedgerBuilders.transfer(outflow: out, inflow: into)
     try await sync.enqueue(built.action, transactions: built.rows)
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Rewrites both legs of a transfer in one action.
@@ -75,7 +75,7 @@ extension WalletRepository {
       source: leg(source, s, -amount), sourceBase: source.updatedAt,
       target: leg(target, t, amount), targetBase: target.updatedAt)
     try await sync.enqueue(built.action, transactions: built.rows)
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Deletes a row and, with [creditKey], every installment of that purchase, in one action.
@@ -87,14 +87,14 @@ extension WalletRepository {
     }
     let bases = ledger.transactions.compactMapValues { $0.updatedAt }
     try await sync.enqueue(LedgerBuilders.deleteGroup(ids: ids, creditId: nil, bases: bases))
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Deletes several rows in one action.
   func queuedDeleteMany(_ ids: [String], sync: LedgerSync) async throws {
     let bases = await sync.current.transactions.compactMapValues { $0.updatedAt }
     try await sync.enqueue(LedgerBuilders.deleteGroup(ids: Array(Set(ids)), creditId: nil, bases: bases))
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Pays off credits early: per card, a transfer from the account to the card and the
@@ -144,7 +144,7 @@ extension WalletRepository {
       try await sync.enqueue(LedgerAction(label: "pay off credits", items: items), transactions: shown)
       paidAny = true
     }
-    if paidAny { _ = await sync.sync() }
+    if paidAny { sendInBackground(sync) }
     return paidAny
   }
 
@@ -194,7 +194,7 @@ extension WalletRepository {
       items.append(LedgerItem(entity: .transaction, op: .delete, id: s.id, base: s.updatedAt))
     }
     try await sync.enqueue(LedgerAction(label: "reschedule credit", items: items), transactions: shown, credits: [header])
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Balance adjustment: one row on the device. The "Adjustment" category and tag are
@@ -223,6 +223,6 @@ extension WalletRepository {
         LedgerItem(entity: .transaction, op: .upsert, id: row.id, row: LedgerItem.transactionRow(row))
       ]),
       transactions: [row])
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 }
