@@ -40,6 +40,8 @@ public actor LedgerSync {
   private let userId: String
   private var ledger: LocalLedger
   private var running = false
+  /// Another call came in while a pass was running.
+  private var rerun = false
 
   public init(userId: String, store: LedgerStore, remote: LedgerRemote) {
     self.userId = userId
@@ -82,13 +84,27 @@ public actor LedgerSync {
     try await store.save(ledger)
   }
 
-  /// Pulls the server copy, then sends the queue oldest first. A second call
-  /// while one is running returns `.synced` at once instead of running twice.
+  /// Pulls the server copy, then sends the queue oldest first. A second call while one is running returns
+  /// `.synced` at once instead of running twice, but it is not lost: the running one does one more pass for
+  /// whatever was queued meanwhile, so a change made during an upload is still sent.
   public func sync() async -> SyncResult {
-    if running { return .synced }
+    if running {
+      rerun = true
+      return .synced
+    }
     running = true
     defer { running = false }
+    var result = await pass()
+    while rerun, case .synced = result {
+      rerun = false
+      result = await pass()
+    }
+    rerun = false
+    return result
+  }
 
+  /// One run: pull, then send the queue.
+  private func pass() async -> SyncResult {
     do {
       let server = try await remote.pullLedger()
       ledger.merge(serverTransactions: server.transactions, serverCredits: server.credits)
