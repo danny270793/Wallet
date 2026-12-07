@@ -177,22 +177,33 @@ public final class WalletRepository: Sendable {
   }
 
   private func softDelete(_ fn: String, id: String) async throws {
-    let ok: Bool = try await client.rpc(fn, params: ["p_id": id]).execute().value
+    let ok: Bool = try await self.client.rpc(fn, params: ["p_id": id]).execute().value
     if !ok { throw WalletError.softDeleteFailed(fn) }
   }
 
-  private func cached<T: Codable & Sendable>(_ key: String, _ remote: () async throws -> [T]) async throws
-    -> Served<[T]>
-  {
+  /// The saved list at once, refreshed in the background; waits for the server only the first time
+  /// or right after a write. See `readThrough`.
+  private func cached<T: Codable & Sendable>(
+    _ key: String, _ remote: @escaping @Sendable () async throws -> [T]
+  ) async throws -> Served<[T]> {
     try await readThrough(user: userId, key: key, cache: cache, remote: remote)
   }
+
+  /// A write just happened: the next read of each list waits for the server once, so the user sees it.
+  public func markCachesStale() async { await cache.markStale() }
+
+  /// Called when a background refresh changed something, or a sync finished, so the screens reload.
+  public func onDataRefreshed(_ handler: (@Sendable () -> Void)?) async { await cache.setOnChange(handler) }
+
+  /// Tells the screens to reload (a background sync finished).
+  public func notifyDataRefreshed() async { await cache.notifyChange() }
 
   // MARK: Accounts
 
   public func accounts() async throws -> Served<[Account]> {
     if let demo { return Served(await demo.listAccounts(), fromCache: false) }
     let served: Served<[Account]> = try await cached(CacheKey.accounts) {
-      try await client.from("wallet_accounts_with_balance")
+      try await self.client.from("wallet_accounts_with_balance")
         .select("id, userId, name, createdAt, updatedAt, deletedAt, balance")
         .is("deletedAt", value: nil).order("createdAt").execute().value
     }
@@ -204,13 +215,13 @@ public final class WalletRepository: Sendable {
   public func createAccount(name: String) async throws -> Account {
     if let demo { return await demo.createAccount(name: name) }
     struct Row: Encodable { var userId: String, name: String }
-    return try await client.from("wallet_accounts").insert(Row(userId: requireUser(), name: name))
+    return try await self.client.from("wallet_accounts").insert(Row(userId: requireUser(), name: name))
       .select().single().execute().value
   }
 
   public func updateAccount(id: String, name: String) async throws {
     if let demo { return await demo.updateAccount(id: id, name: name) }
-    try await client.from("wallet_accounts").update(["name": name]).eq("id", value: id).execute()
+    try await self.client.from("wallet_accounts").update(["name": name]).eq("id", value: id).execute()
   }
 
   public func deleteAccount(id: String) async throws {
@@ -223,7 +234,7 @@ public final class WalletRepository: Sendable {
   public func cards() async throws -> Served<[Card]> {
     if let demo { return Served(await demo.listCards(), fromCache: false) }
     let served: Served<[Card]> = try await cached(CacheKey.cards) {
-      try await client.from("wallet_cards_with_balance")
+      try await self.client.from("wallet_cards_with_balance")
         .select(
           "id, userId, name, type, cutDay, payDay, nominalInterestRate, createdAt, updatedAt, deletedAt, balance"
         )
@@ -255,7 +266,7 @@ public final class WalletRepository: Sendable {
 
   public func createCard(name: String, type: CardType, rate: Double?, cutDay: Int, payDay: Int) async throws {
     if let demo { return await demo.createCard(name: name, type: type, rate: rate, cutDay: cutDay, payDay: payDay) }
-    try await client.from("wallet_cards")
+    try await self.client.from("wallet_cards")
       .insert(
         CardRow(
           userId: requireUser(), name: name, type: type.rawValue, cutDay: cutDay, payDay: payDay,
@@ -269,7 +280,7 @@ public final class WalletRepository: Sendable {
     if let demo {
       return await demo.updateCard(id: id, name: name, type: type, rate: rate, cutDay: cutDay, payDay: payDay)
     }
-    try await client.from("wallet_cards")
+    try await self.client.from("wallet_cards")
       .update(CardRow(name: name, type: type.rawValue, cutDay: cutDay, payDay: payDay, nominalInterestRate: rate))
       .eq("id", value: id).execute()
   }
@@ -284,7 +295,7 @@ public final class WalletRepository: Sendable {
   public func categories() async throws -> Served<[WalletCore.Category]> {
     if let demo { return Served(await demo.listCategories(), fromCache: false) }
     return try await cached(CacheKey.categories) {
-      try await client.from("wallet_categories").select().is("deletedAt", value: nil).order("createdAt")
+      try await self.client.from("wallet_categories").select().is("deletedAt", value: nil).order("createdAt")
         .execute().value
     }
   }
@@ -311,14 +322,14 @@ public final class WalletRepository: Sendable {
   @discardableResult
   public func createCategory(name: String, description: String? = nil) async throws -> WalletCore.Category {
     if let demo { return await demo.createCategory(name: name, description: description) }
-    return try await client.from("wallet_categories")
+    return try await self.client.from("wallet_categories")
       .insert(NamedRow(userId: requireUser(), name: name, description: description))
       .select().single().execute().value
   }
 
   public func updateCategory(id: String, name: String, description: String?) async throws {
     if let demo { return await demo.updateCategory(id: id, name: name, description: description) }
-    try await client.from("wallet_categories")
+    try await self.client.from("wallet_categories")
       .update(NamedRow(name: name, description: description, writeNullDescription: true))
       .eq("id", value: id).execute()
   }
@@ -331,21 +342,21 @@ public final class WalletRepository: Sendable {
   public func tags() async throws -> Served<[Tag]> {
     if let demo { return Served(await demo.listTags(), fromCache: false) }
     return try await cached(CacheKey.tags) {
-      try await client.from("wallet_tags").select().is("deletedAt", value: nil).order("createdAt").execute().value
+      try await self.client.from("wallet_tags").select().is("deletedAt", value: nil).order("createdAt").execute().value
     }
   }
 
   @discardableResult
   public func createTag(name: String, description: String? = nil) async throws -> Tag {
     if let demo { return await demo.createTag(name: name, description: description) }
-    return try await client.from("wallet_tags")
+    return try await self.client.from("wallet_tags")
       .insert(NamedRow(userId: requireUser(), name: name, description: description))
       .select().single().execute().value
   }
 
   public func updateTag(id: String, name: String, description: String?, hidden: Bool) async throws {
     if let demo { return await demo.updateTag(id: id, name: name, description: description, hidden: hidden) }
-    try await client.from("wallet_tags")
+    try await self.client.from("wallet_tags")
       .update(NamedRow(name: name, description: description, hidden: hidden, writeNullDescription: true))
       .eq("id", value: id).execute()
   }
@@ -360,7 +371,7 @@ public final class WalletRepository: Sendable {
   public func assets() async throws -> Served<[Asset]> {
     if let demo { return Served(await demo.listAssets(), fromCache: false) }
     return try await cached(CacheKey.assets) {
-      try await client.from("wallet_assets").select().is("deletedAt", value: nil)
+      try await self.client.from("wallet_assets").select().is("deletedAt", value: nil)
         .order("boughtAt", ascending: false).execute().value
     }
   }
@@ -395,13 +406,13 @@ public final class WalletRepository: Sendable {
         id: id, name: name, provider: provider, value: value, boughtAt: boughtAt, endedAt: endedAt, soldValue: soldValue)
     }
     if let id {
-      try await client.from("wallet_assets")
+      try await self.client.from("wallet_assets")
         .update(
           AssetRow(name: name, provider: provider, value: value, boughtAt: boughtAt, endedAt: endedAt, soldValue: soldValue)
         )
         .eq("id", value: id).execute()
     } else {
-      try await client.from("wallet_assets")
+      try await self.client.from("wallet_assets")
         .insert(
           AssetRow(
             userId: requireUser(), name: name, provider: provider, value: value, boughtAt: boughtAt, endedAt: endedAt,
@@ -422,7 +433,7 @@ public final class WalletRepository: Sendable {
   public func recurringMovements() async throws -> Served<[RecurringMovement]> {
     if let demo { return Served(await demo.listRecurring(), fromCache: false) }
     return try await cached(CacheKey.recurringMovements) {
-      try await client.from("wallet_recurring_movements").select(Self.recurringSelect).is("deletedAt", value: nil)
+      try await self.client.from("wallet_recurring_movements").select(Self.recurringSelect).is("deletedAt", value: nil)
         .order("createdAt").execute().value
     }
   }
@@ -459,10 +470,10 @@ public final class WalletRepository: Sendable {
     var row = RecurringRow(
       name: name, description: description, value: value, categoryId: categoryId, tagId: tagId, yearlyPayment: yearly)
     if let id {
-      try await client.from("wallet_recurring_movements").update(row).eq("id", value: id).execute()
+      try await self.client.from("wallet_recurring_movements").update(row).eq("id", value: id).execute()
     } else {
       row.userId = try requireUser()
-      try await client.from("wallet_recurring_movements").insert(row).execute()
+      try await self.client.from("wallet_recurring_movements").insert(row).execute()
     }
   }
 
@@ -486,7 +497,7 @@ public final class WalletRepository: Sendable {
       return Served(await named(rows), fromCache: false)
     }
     return try await cached(CacheKey.month(start)) {
-      try await client.from("wallet_transactions").select(Self.txSelect).is("deletedAt", value: nil)
+      try await self.client.from("wallet_transactions").select(Self.txSelect).is("deletedAt", value: nil)
         .is("paidByTransactionId", value: nil)
         .gte("transactedAt", value: WalletJSON.formatTimestamp(start))
         .lt("transactedAt", value: WalletJSON.formatTimestamp(end))
@@ -511,7 +522,7 @@ public final class WalletRepository: Sendable {
       let page = 1000
       var from = 0
       while true {
-        let rows: [Transaction] = try await client.from("wallet_transactions").select(Self.txSelect)
+        let rows: [Transaction] = try await self.client.from("wallet_transactions").select(Self.txSelect)
           .is("deletedAt", value: nil).is("paidByTransactionId", value: nil).lt("transactedAt", value: end)
           .order("transactedAt", ascending: false).range(from: from, to: from + page - 1).execute().value
         out += rows
@@ -540,7 +551,7 @@ public final class WalletRepository: Sendable {
       let page = 1000
       var from = 0
       while true {
-        let rows: [Transaction] = try await client.from("wallet_transactions").select(Self.txSelect)
+        let rows: [Transaction] = try await self.client.from("wallet_transactions").select(Self.txSelect)
           .is("deletedAt", value: nil).is("paidByTransactionId", value: nil)
           .gte("transactedAt", value: start).lt("transactedAt", value: end)
           .order("transactedAt", ascending: false).range(from: from, to: from + page - 1).execute().value
@@ -562,7 +573,7 @@ public final class WalletRepository: Sendable {
     }
     let escaped = q.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
       .replacingOccurrences(of: "_", with: "\\_")
-    return try await client.from("wallet_transactions").select(Self.txSelect).is("deletedAt", value: nil)
+    return try await self.client.from("wallet_transactions").select(Self.txSelect).is("deletedAt", value: nil)
       .is("paidByTransactionId", value: nil)
       .ilike("description", pattern: "%\(escaped)%").order("transactedAt", ascending: false).limit(limit)
       .execute().value
@@ -579,7 +590,7 @@ public final class WalletRepository: Sendable {
         await named(LedgerReads.creditInstallments(await sync.current, includePaid: includePaid)), fromCache: false)
     }
     return try await cached(includePaid ? CacheKey.creditTotals : CacheKey.creditGroups) {
-      var query = client.from("wallet_transactions").select(Self.txSelect).not("creditId", operator: .is, value: "null")
+      var query = self.client.from("wallet_transactions").select(Self.txSelect).not("creditId", operator: .is, value: "null")
         .is("deletedAt", value: nil)
       if !includePaid { query = query.is("paidByTransactionId", value: nil) }
       return try await query.order("transactedAt", ascending: false).execute().value
@@ -594,7 +605,7 @@ public final class WalletRepository: Sendable {
       return await named(LedgerReads.installments(await sync.current, credit: credit))
     }
     return try await cached(CacheKey.credit(credit)) {
-      try await client.from("wallet_transactions").select(Self.txSelect).eq("creditId", value: credit)
+      try await self.client.from("wallet_transactions").select(Self.txSelect).eq("creditId", value: credit)
         .is("deletedAt", value: nil).order("transactedAt", ascending: true).execute().value
     }.value
   }
@@ -670,7 +681,7 @@ public final class WalletRepository: Sendable {
       try await queueSave(id: nil, d, sync: sync)
       return
     }
-    try await client.from("wallet_transactions").insert(TxRow(draft: d, userId: requireUser())).execute()
+    try await self.client.from("wallet_transactions").insert(TxRow(draft: d, userId: requireUser())).execute()
   }
 
   /// Inserts [d] and returns the new row's id.
@@ -678,7 +689,7 @@ public final class WalletRepository: Sendable {
   public func insertTransaction(_ d: TransactionDraft) async throws -> String {
     if let demo { return await demo.createTransaction(d) }
     struct IdRow: Decodable { var id: String }
-    let row: IdRow = try await client.from("wallet_transactions").insert(TxRow(draft: d, userId: requireUser()))
+    let row: IdRow = try await self.client.from("wallet_transactions").insert(TxRow(draft: d, userId: requireUser()))
       .select("id").single().execute().value
     return row.id
   }
@@ -688,7 +699,7 @@ public final class WalletRepository: Sendable {
     guard !ids.isEmpty else { return }
     if let demo { return await demo.markInstallmentsPaid(ids: ids, by: paymentId) }
     struct Row: Encodable { var paidByTransactionId: String }
-    try await client.from("wallet_transactions").update(Row(paidByTransactionId: paymentId))
+    try await self.client.from("wallet_transactions").update(Row(paidByTransactionId: paymentId))
       .in("id", values: ids).execute()
   }
 
@@ -698,7 +709,7 @@ public final class WalletRepository: Sendable {
       try await queueSave(id: id, d, sync: sync)
       return
     }
-    try await client.from("wallet_transactions").update(TxRow(draft: d, userId: nil)).eq("id", value: id).execute()
+    try await self.client.from("wallet_transactions").update(TxRow(draft: d, userId: nil)).eq("id", value: id).execute()
   }
 
   public func deleteTransaction(id: String) async throws {
@@ -725,7 +736,7 @@ public final class WalletRepository: Sendable {
       var userId: String, transactedAt: Date, graceMonths: Int, termMonths: Int, description: String?
     }
     let note = description?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return try await client.from("wallet_credits")
+    return try await self.client.from("wallet_credits")
       .insert(
         Row(
           userId: requireUser(), transactedAt: transactedAt, graceMonths: graceMonths, termMonths: termMonths,
@@ -739,7 +750,7 @@ public final class WalletRepository: Sendable {
     if let demo { return await demo.credit(id: id) }
     if let sync = await ledgerQueue.current(), let local = await sync.current.credits[id] { return local }
     return try await readThroughItem(user: userId, key: CacheKey.walletCredit(id), cache: cache) {
-      let rows: [WalletCredit] = try await client.from("wallet_credits").select(Self.creditSelect).eq("id", value: id)
+      let rows: [WalletCredit] = try await self.client.from("wallet_credits").select(Self.creditSelect).eq("id", value: id)
         .limit(1).execute().value
       return rows.first
     }.value
@@ -750,7 +761,7 @@ public final class WalletRepository: Sendable {
       return await demo.updateCredit(id: id, graceMonths: graceMonths, termMonths: termMonths, transactedAt: transactedAt)
     }
     struct Row: Encodable { var graceMonths: Int, termMonths: Int, transactedAt: Date? }
-    try await client.from("wallet_credits")
+    try await self.client.from("wallet_credits")
       .update(Row(graceMonths: graceMonths, termMonths: termMonths, transactedAt: transactedAt))
       .eq("id", value: id).execute()
   }
