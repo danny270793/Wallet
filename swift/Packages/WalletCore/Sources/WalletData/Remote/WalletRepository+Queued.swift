@@ -11,14 +11,23 @@ extension WalletRepository {
     let (action, row) = LedgerBuilders.saveTransaction(
       id: rowId, userId: try requireUser(), draft: d, base: previous?.updatedAt, now: .now, previous: previous)
     try await sync.enqueue(action, transactions: [row])
-    _ = await sync.sync()
+    sendInBackground(sync)
   }
 
   /// Soft-deletes [id] on the device, then tries to send it.
   func queueDelete(id: String, sync: LedgerSync) async throws {
     let base = await sync.current.transactions[id]?.updatedAt
     try await sync.enqueue(LedgerBuilders.deleteTransaction(id: id, base: base))
-    _ = await sync.sync()
+    sendInBackground(sync)
+  }
+
+  /// Sends what is queued without making the caller wait: the change is already on the device and on screen,
+  /// so a slow connection only delays the upload. The screens are told to reload when it finishes.
+  func sendInBackground(_ sync: LedgerSync) {
+    Task.detached { [self] in
+      _ = await sync.sync()
+      await notifyDataRefreshed()
+    }
   }
 
   /// Fills the account, card, category and tag names that rows created on this
