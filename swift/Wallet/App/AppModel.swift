@@ -45,6 +45,15 @@ final class AppModel {
       bridge.currentTokens = { await repo.freshSessionTokens() }
       bridge.activate()
       Task { await self.observeAuth(repo) }
+      // A background refresh brought something new, or a sync finished: reload what is on screen.
+      Task {
+        await repo.onDataRefreshed { [weak self] in
+          Task { @MainActor in
+            await self?.refreshLedgerStatus()
+            self?.dataVersion += 1
+          }
+        }
+      }
     }
     #if DEBUG
       // `-startDemo YES` opens straight into demo mode (handy for simulator screenshots).
@@ -59,6 +68,12 @@ final class AppModel {
     let device = DeviceLedger(repo: repo)
     deviceLedger = device
     Task {
+      // The copy from the last run goes in front of the screens right away, with no network involved.
+      await device.start()
+      await refreshLedgerStatus()
+      dataVersion += 1
+      // Then the server is asked in the background, and the screens reload when it answers. A slow or
+      // missing connection never holds up what is already on screen.
       await device.syncNow()
       await refreshLedgerStatus()
       dataVersion += 1
@@ -159,6 +174,8 @@ final class AppModel {
     guard let repo else { return false }
     do {
       try await action(repo)
+      // Lists loaded before this write are stale: the next read of each waits for the server once.
+      await repo.markCachesStale()
       dataVersion += 1
       await refreshLedgerStatus()
       return true
