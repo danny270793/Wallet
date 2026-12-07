@@ -17,6 +17,67 @@ public actor OfflineCache {
 
   private let root: URL
 
+  // MARK: Refreshing in the background
+
+  /// Bumped by `markStale` after a write. A list loaded before that must be asked from the server again.
+  private var generation = 0
+  private var loadedGeneration: [String: Int] = [:]
+  private var inFlight: Set<String> = []
+  private var lastRefresh: [String: Date] = [:]
+  private var onChange: (@Sendable () -> Void)?
+
+  /// Called when a background refresh brought something different, so the screens can reload.
+  public func setOnChange(_ handler: (@Sendable () -> Void)?) { onChange = handler }
+
+  /// Tells the screens to reload, without any data having changed in the cache (a sync finished).
+  public func notifyChange() { onChange?() }
+
+  /// A write just happened: lists loaded before it are stale and the next read waits for the server once,
+  /// so the user sees what they just saved. Everything else keeps being served from the device at once.
+  public func markStale() {
+    generation += 1
+    lastRefresh.removeAll()
+  }
+
+  /// True when [key] was loaded from the server before the last write.
+  func needsServer(_ key: String) -> Bool { (loadedGeneration[key] ?? generation) < generation }
+
+  func loadedFromServer(_ key: String) { loadedGeneration[key] = generation }
+
+  /// Refreshes [key] from the server without making anyone wait. At most one refresh per key at a time,
+  /// and not more often than [minInterval] seconds. Tells the screens only if the list changed.
+  func revalidate<T: Codable & Sendable>(
+    _ type: T.Type, user: String?, key: String, minInterval: TimeInterval = 20,
+    remote: @escaping @Sendable () async throws -> [T]
+  ) {
+    guard !inFlight.contains(key) else { return }
+    if let last = lastRefresh[key], Date().timeIntervalSince(last) < minInterval { return }
+    inFlight.insert(key)
+    lastRefresh[key] = Date()
+    Task { [weak self] in
+      let fresh = try? await remote()
+      await self?.finishRefresh(type, user: user, key: key, fresh: fresh)
+    }
+  }
+
+  private func finishRefresh<T: Codable & Sendable>(_ type: T.Type, user: String?, key: String, fresh: [T]?) {
+    inFlight.remove(key)
+    guard let fresh else { return }
+    let before = loadList(type, user: user, key: key).flatMap { Self.encoded($0) }
+    let changed = Self.encoded(fresh) != before
+    saveList(fresh, user: user, key: key)
+    loadedGeneration[key] = generation
+    if changed { onChange?() }
+  }
+
+  /// Stable bytes of a list, to tell whether a refresh changed anything.
+  private static func encoded<T: Encodable>(_ list: [T]) -> Data? {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = WalletJSON.encoder.dateEncodingStrategy
+    encoder.outputFormatting = [.sortedKeys]
+    return try? encoder.encode(list)
+  }
+
   public init(root: URL? = nil) {
     self.root =
       root
@@ -167,20 +228,30 @@ public enum LoadFailure: Sendable {
   }
 }
 
-/// Remote first; serve the cache when offline or the request fails for network reasons.
+/// What is saved on the device is served at once and refreshed in the background, so a slow or missing
+/// connection never makes a screen wait. Only when nothing is saved yet (the first time), or right after
+/// a write, does it wait for the server.
 func readThrough<T: Codable & Sendable>(
-  user: String?, key: String, cache: OfflineCache, remote: () async throws -> [T]
+  user: String?, key: String, cache: OfflineCache,
+  isOnline: @Sendable () -> Bool = { Connectivity.shared.isOnline },
+  remote: @escaping @Sendable () async throws -> [T]
 ) async throws -> Served<[T]> {
-  if !Connectivity.shared.isOnline, let cached = await cache.loadList(T.self, user: user, key: key) {
+  let online = isOnline()
+  if !(await cache.needsServer(key)), let saved = await cache.loadList(T.self, user: user, key: key) {
+    if online { await cache.revalidate(T.self, user: user, key: key, remote: remote) }
+    return Served(saved, fromCache: !online)
+  }
+  if !online, let cached = await cache.loadList(T.self, user: user, key: key) {
     return Served(cached, fromCache: true)
   }
   do {
     let list = try await remote()
     await cache.saveList(list, user: user, key: key)
+    await cache.loadedFromServer(key)
     return Served(list, fromCache: false)
   } catch {
     let cached = await cache.loadList(T.self, user: user, key: key)
-    let offline = !Connectivity.shared.isOnline
+    let offline = !isOnline()
     if let cached, offline || LoadFailure(error) == .networkUnavailable {
       return Served(cached, fromCache: true)
     }
