@@ -102,7 +102,8 @@ struct TransactionRowView: View {
   }
 }
 
-/// Both legs of a transfer (or card payment) as one row: target, from source.
+/// Both legs of a transfer (or card payment) as one row: the source on top, the target below
+/// after an arrow pointing right, so it reads "from source to target".
 struct TransferRowView: View {
   let source: Transaction
   let target: Transaction
@@ -112,8 +113,8 @@ struct TransferRowView: View {
     HStack(spacing: 12) {
       IconTile(symbol: pay ? "creditcard.and.123" : "arrow.left.arrow.right", color: pay ? .purple : .gray)
       VStack(alignment: .leading, spacing: 2) {
-        Text(target.paymentMethodName ?? "—").font(.body.weight(.medium)).lineLimit(1)
-        Label(source.paymentMethodName ?? "—", systemImage: "arrow.turn.down.right")
+        Text(source.paymentMethodName ?? "—").font(.body.weight(.medium)).lineLimit(1)
+        Label(target.paymentMethodName ?? "—", systemImage: "arrow.right")
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer()
