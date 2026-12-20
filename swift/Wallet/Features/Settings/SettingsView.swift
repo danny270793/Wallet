@@ -63,17 +63,24 @@ struct SettingsView: View {
         }
       }
 
-      // The demo keeps everything in memory, so there is no offline cache to show.
       if !model.isDemo {
-        Section(L("settingsDataSection")) {
-          NavigationLink {
-            CacheView()
+        Section {
+          Button {
+            Task { await model.syncNow() }
           } label: {
-            VStack(alignment: .leading) {
-              Text(L("settingsOfflineCache"))
-              Text(L("settingsOfflineCacheSubtitle")).font(.caption).foregroundStyle(.secondary)
+            HStack {
+              Label(L("settingsSyncNow"), systemImage: "arrow.triangle.2.circlepath")
+              Spacer()
+              if model.isSyncing { ProgressView() }
             }
           }
+          .disabled(model.isSyncing || !model.isOnline)
+          LabeledContent(
+            L("settingsLastSync"),
+            value: model.lastSyncedAt.map { $0.formatted(date: .abbreviated, time: .shortened) }
+              ?? L("settingsSyncNever"))
+        } header: {
+          Text(L("settingsDataSection"))
         }
       }
 
@@ -181,70 +188,3 @@ struct ChangePasswordSheet: View {
 }
 
 /// Offline cache files with sizes, sortable by date, size or name.
-struct CacheView: View {
-  @Environment(AppModel.self) private var model
-  enum SortBy: CaseIterable { case date, size, name }
-  @State private var entries: [CacheEntry] = []
-  @State private var sort: SortBy = .date
-
-  var body: some View {
-    let sorted: [CacheEntry] =
-      switch sort {
-      case .date: entries.sorted { $0.modifiedAt > $1.modifiedAt }
-      case .size: entries.sorted { $0.bytes > $1.bytes }
-      case .name: entries.sorted { label($0.key).lowercased() < label($1.key).lowercased() }
-      }
-    List {
-      if entries.isEmpty {
-        ContentUnavailableView(L("settingsCacheEmpty"), systemImage: "externaldrive").listRowBackground(Color.clear)
-      }
-      ForEach(sorted) { e in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(label(e.key))
-          Text("\(ByteCountFormatter.string(fromByteCount: Int64(e.bytes), countStyle: .file)) · \(e.modifiedAt.formatted(date: .abbreviated, time: .shortened))")
-            .font(.caption).foregroundStyle(.secondary)
-        }
-      }
-    }
-    .navigationTitle(L("settingsCachePageTitle"))
-    .toolbar {
-      ToolbarItem(placement: .primaryAction) {
-        Menu(L("settingsCacheSortTooltip"), systemImage: "arrow.up.arrow.down") {
-          Picker(L("settingsCacheSortSheetTitle"), selection: $sort) {
-            Text(L("settingsCacheSortByDate")).tag(SortBy.date)
-            Text(L("settingsCacheSortBySize")).tag(SortBy.size)
-            Text(L("settingsCacheSortByName")).tag(SortBy.name)
-          }
-        }
-      }
-    }
-    .safeAreaInset(edge: .bottom) {
-      if !entries.isEmpty {
-        let total = entries.reduce(0) { $0 + $1.bytes }
-        VStack(spacing: 2) {
-          Text(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)).font(.headline).monospacedDigit()
-          Text(L("settingsCacheBottomBarCaption")).font(.caption2).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
-        .padding(.horizontal, 16)
-      }
-    }
-    .task { entries = await model.repo?.cacheEntries() ?? [] }
-  }
-
-  /// Human label for a cache key, as in the Flutter app.
-  private func label(_ key: String) -> String {
-    if let m = key.wholeMatch(of: /tx_month_(\d+)_(\d+)/) { return L("settingsCacheKeyTxMonth", m.1, m.2) }
-    if let m = key.wholeMatch(of: /tx_year_(\d+)/) { return L("settingsCacheKeyTxYear", m.1) }
-    if key == CacheKey.creditGroups || key == CacheKey.creditTotals { return L("settingsCacheKeyTxCreditGroups") }
-    if let m = key.wholeMatch(of: /tx_credit_(.+)/) { return L("settingsCacheKeyTxCredit", m.1.prefix(8)) }
-    if let m = key.wholeMatch(of: /wallet_credit_(.+)/) { return L("settingsCacheKeyWalletCredit", m.1.prefix(8)) }
-    let known = [
-      "accounts": "accounts", "cards": "cards", "categories": "categories", "tags": "tags",
-      "assets": "assets", "recurring_movements": "recurringMovements",
-    ]
-    return known[key].map { L($0) } ?? key
-  }
-}
