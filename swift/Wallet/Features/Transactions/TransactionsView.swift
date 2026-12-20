@@ -33,7 +33,7 @@ struct TransactionsView: View {
     }
     .listStyle(.insetGrouped)
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .navigationTitle(scope.title.map { "\($0) · \(L("transactions"))" } ?? L("transactions"))
     .navigationBarTitleDisplayMode(.inline)
