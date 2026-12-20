@@ -55,7 +55,7 @@ struct WalletHomeView: View {
           }
         }
       }
-      .refreshable { await load() }
+      .refreshable { await model.forceReload(load) }
       .task(id: model.dataVersion) { await load() }
       .sheet(item: $editor) { $0.view }
     }
@@ -217,7 +217,7 @@ struct AccountsView: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .confirmDelete($deleting)
     .selectionToolbar($selection, title: L("accounts"))
@@ -289,7 +289,7 @@ struct CardsView: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .confirmDelete($deleting)
     .selectionToolbar($selection, title: L("cards"))
@@ -385,7 +385,7 @@ struct NamedItemsView: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(isTags ? tags.fromCache : categories.fromCache)
     .confirmDelete($deleting)
     .navigationTitle(L(isTags ? "tags" : "categories"))

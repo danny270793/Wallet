@@ -29,6 +29,7 @@ struct RootView: View {
     Group {
       if model.isSignedIn {
         MainTabView()
+          .overlay(alignment: .top) { SyncingPill() }
       } else if model.repo == nil {
         // No Supabase config: the demo is still available from here.
         ContentUnavailableView {

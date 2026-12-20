@@ -71,7 +71,7 @@ struct CreditsView: View {
         }
       }
       // On the list itself, so the floating summary's pager doesn't inherit it.
-      .refreshable { await load() }
+      .refreshable { await model.forceReload(load) }
       .offlineBanner(state.fromCache)
       .navigationTitle(selecting ? L("creditsSelectedCount", selectedPending.count) : L("creditsTitle"))
       .navigationBarTitleDisplayMode(.inline)

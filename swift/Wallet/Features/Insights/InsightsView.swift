@@ -105,7 +105,7 @@ struct MonthlyInsights: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .toolbar {
       ToolbarItem(placement: .principal) { MonthSwitcher(month: $month) }
@@ -210,7 +210,7 @@ struct YearlyInsights: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .toolbar { ToolbarItem(placement: .principal) { YearSwitcher(year: $year) } }
     .onChange(of: slice.tagFilter) { _, v in if v != tagFilter { tagFilter = v } }
