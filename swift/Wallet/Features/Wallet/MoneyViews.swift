@@ -77,7 +77,7 @@ struct RecurringMovementsView: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .confirmDelete($deleting)
     .selectionToolbar($selection, title: L("recurringMovements"))
@@ -177,7 +177,7 @@ struct AssetsView: View {
       }
     }
     // On the list itself, so the floating summary's pager doesn't inherit it.
-    .refreshable { await load() }
+    .refreshable { await model.forceReload(load) }
     .offlineBanner(state.fromCache)
     .confirmDelete($deleting)
     .navigationTitle(L("assets"))
