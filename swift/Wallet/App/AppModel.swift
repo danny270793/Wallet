@@ -22,6 +22,10 @@ final class AppModel {
   private(set) var dataVersion = 0
   /// Message of the last failed write, shown as an alert.
   var actionError: String?
+  /// True while "Sync now" asks the server for everything again.
+  private(set) var isSyncing = false
+  /// When the last "Sync now" finished on this device.
+  private(set) var lastSyncedAt: Date? = UserDefaults.standard.object(forKey: "wallet_last_sync") as? Date
   /// Changes saved on this device and not sent yet.
   private(set) var ledgerPending = 0
   /// Changes the server refused because the same record changed elsewhere; the user decides.
@@ -30,6 +34,31 @@ final class AppModel {
   /// The device copy for the signed-in user (nil without a session or without a server config).
   private var deviceLedger: DeviceLedger?
   private var networkTask: Task<Void, Never>?
+
+  /// Pull to refresh: lists on this device are asked from the server again before the screen reloads.
+  func forceReload(_ load: () async -> Void) async {
+    await repo?.markCachesStale()
+    await load()
+  }
+
+  /// "Sync now" in Settings: asks the server for the core lists, so every screen reloads with fresh data.
+  func syncNow() async {
+    guard let repo, !isSyncing else { return }
+    isSyncing = true
+    defer { isSyncing = false }
+    // Changes saved on this device go up first, then everything is asked from the server again.
+    await deviceLedger?.syncNow()
+    await refreshLedgerStatus()
+    await repo.markCachesStale()
+    _ = try? await repo.accounts()
+    _ = try? await repo.cards()
+    _ = try? await repo.categories()
+    _ = try? await repo.tags()
+    dataVersion += 1
+    let now = Date()
+    UserDefaults.standard.set(now, forKey: "wallet_last_sync")
+    lastSyncedAt = now
+  }
 
   /// Changes that would be lost if the user signed out now.
   var unsentCount: Int { ledgerPending + ledgerConflicts.count }
@@ -88,12 +117,6 @@ final class AppModel {
   }
 
   /// Sends what is waiting and brings the server's changes in.
-  func syncNow() async {
-    await deviceLedger?.syncNow()
-    await refreshLedgerStatus()
-    dataVersion += 1
-  }
-
   /// Counts what is pending and what needs a decision, from the device copy.
   func refreshLedgerStatus() async {
     guard let ledger = await deviceLedger?.snapshot() else {
